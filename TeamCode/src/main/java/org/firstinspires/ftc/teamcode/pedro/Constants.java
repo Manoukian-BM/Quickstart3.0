@@ -43,7 +43,7 @@ public class Constants {
     });
 
     public static ForesightConfig foresightConfig = new ForesightConfig(
-            c -> {
+             c -> {
                 Controller primaryTranslationalForward = Controller.proportional(0.37694041349054375);
                 Controller secondaryTranslationalForward = Controller.proportional(0.13926941075140814);
                 Controller primaryTranslationalLateral = Controller.proportional(0.649761904619428);

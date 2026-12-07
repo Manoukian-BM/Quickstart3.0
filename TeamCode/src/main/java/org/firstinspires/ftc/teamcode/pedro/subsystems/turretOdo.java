@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedro.subsystems;
 
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
+import com.pedropathing.math.Velocity;
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.LLResultTypes.FiducialResult;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
@@ -22,7 +23,12 @@ public class turretOdo {
     private long previousUpdateNanos = System.nanoTime();
     private boolean previousR3, previousRightBumper, previousReset;
     private static final double SERVO_MIN = 0.0, SERVO_MAX = 1.0;
+    private static final double MAX_AIM_LEAD_TIME_SECONDS = 0.4;
     private TurretGeometry.Aim aim;
+    private double predictedRelativeAngle = Double.NaN;
+    private double predictedRobotX = Double.NaN;
+    private double aimLeadTimeSeconds;
+    private boolean predictionAvailable;
     private boolean servoSaturated;
     private double autoTrim;
     private static final double AUTO_TRIM_RATE = 0.02;
@@ -109,13 +115,14 @@ public class turretOdo {
         }
     }
 
-    private double odometryAngle(Pose pose) {
-        return aim.relativeAngle + TurretGeometry.fieldCorrectionRadians(pose.x(), selectedCell == 1);
+    private double odometryAngle() {
+        return predictedRelativeAngle + TurretGeometry.fieldCorrectionRadians(
+                predictedRobotX, selectedCell == 1);
     }
 
-    private boolean lockMatchesCurrentAim(Pose pose) {
+    private boolean lockMatchesCurrentAim() {
         return lockedCell >= 0 && lockedCell == selectedCell && aim != null && aim.valid
-                && Math.abs(Math.toDegrees(TurretGeometry.normalize(odometryAngle(pose) - lockedBaseAngle)))
+                && Math.abs(Math.toDegrees(TurretGeometry.normalize(odometryAngle() - lockedBaseAngle)))
                 <= AIM_REFRESH_TOLERANCE_DEGREES;
     }
 
@@ -166,9 +173,14 @@ public class turretOdo {
         if (validPose) {
             selecionarHive(pose);
             aim = TurretGeometry.calculate(pose.x(), pose.y(), pose.heading(), targetX, targetY);
+            updatePredictedAim(pose);
         } else {
             distSelected = Double.NaN;
             aim = null;
+            predictedRelativeAngle = Double.NaN;
+            predictedRobotX = Double.NaN;
+            aimLeadTimeSeconds = 0.0;
+            predictionAvailable = false;
         }
         long now = System.nanoTime();
         double elapsedSeconds = Math.min((now - previousUpdateNanos) / 1_000_000_000.0, 0.05);
@@ -183,6 +195,7 @@ public class turretOdo {
             lockedCell = -1;
             if (fineAim.isActive()) fineAim.cancel("Troca manual/automatico; ajuste cancelado");
         }
+
         previousR3 = gamepad2.right_stick_button;
         boolean rightBumper = gamepad2.right_bumper;
         boolean request = rightBumper && !previousRightBumper;
@@ -212,7 +225,7 @@ public class turretOdo {
             }
             if (gamepad2.left_bumper && aim != null && aim.valid) {
                 lockedCell = selectedCell;
-                lockedBaseAngle = odometryAngle(pose);
+                lockedBaseAngle = odometryAngle();
                 commandLockedAim();
             } else if (lockedCell >= 0 && (gamepad2.dpad_up || manualTrim)) {
                 // Ajustes manuais atuam sobre o ultimo angulo escolhido com LB.
@@ -222,7 +235,7 @@ public class turretOdo {
             if (request) {
                 visionTagId = -1;
                 visionError = Double.NaN;
-                if (!lockMatchesCurrentAim(pose)) {
+                if (!lockMatchesCurrentAim()) {
                     fineAim.cancel("Segure LB do P2 para alinhar antes de usar R1");
                 } else if (!servoSaturated && startCamera()) {
                     fineAim.request(lockedCell, now, pose.x(), pose.y(), pose.heading(), servoPosition);
@@ -231,7 +244,7 @@ public class turretOdo {
                 }
             }
             if (fineAim.isActive()) {
-                if (!lockMatchesCurrentAim(pose)) {
+                if (!lockMatchesCurrentAim()) {
                     fineAim.cancel("Pose mudou. Atualize a mira com LB do P2");
                     return;
                 }
@@ -239,6 +252,37 @@ public class turretOdo {
                 if (updateVision(now)) commandLockedAim();
             }
         }
+    }
+
+    private void updatePredictedAim(Pose pose) {
+        Velocity velocity = follower.velocity();
+        if (velocity == null || !Double.isFinite(velocity.vx) || !Double.isFinite(velocity.vy)
+                || !Double.isFinite(velocity.omega) || aim == null || !aim.valid) {
+            predictedRelativeAngle = aim == null ? Double.NaN : aim.relativeAngle;
+            predictedRobotX = pose.x();
+            aimLeadTimeSeconds = 0.0;
+            predictionAvailable = false;
+            return;
+        }
+
+        double currentAim = aim.relativeAngle
+                + TurretGeometry.fieldCorrectionRadians(pose.x(), selectedCell == 1);
+        double currentAimPosition = TurretGeometry.servoCommand(currentAim, CENTRO,
+                SERVO_DIRECTION, SERVO_RANGE_DEGREES, autoTrim, SERVO_MIN, SERVO_MAX);
+        aimLeadTimeSeconds = Math.min(
+                Math.abs(currentAimPosition - servoPosition) / SERVO_RATE_PER_SECOND,
+                MAX_AIM_LEAD_TIME_SECONDS
+        );
+        predictedRobotX = pose.x() + velocity.vx * aimLeadTimeSeconds;
+        predictedRelativeAngle = turretAim.calculateTargetAngleRadians(
+                pose.x(), pose.y(), pose.heading(),
+                velocity.vx, velocity.vy, velocity.omega,
+                targetX, targetY,
+                TurretGeometry.FORWARD_OFFSET_MM / 25.4,
+                TurretGeometry.LEFT_OFFSET_MM / 25.4,
+                aimLeadTimeSeconds, 0.0
+        );
+        predictionAvailable = true;
     }
 
     private boolean startCamera() {
@@ -327,11 +371,15 @@ public class turretOdo {
                 String tags = lockedCell == 0 ? "42-45" : "38-41";
                 String status = fineAim.hasCorrection(lockedCell) ? "Com ajuste visual" : "Pela odometria";
                 telemetry.addData("Torreta (LB P2)", "Abertura %s | %s", tags,
-                        lockMatchesCurrentAim(p) ? status : "Segure LB para acompanhar");
+                        lockMatchesCurrentAim() ? status : "Segure LB para acompanhar");
             }
         }
         if (aim != null && aim.valid) {
             telemetry.addData("Alvo pela pose atual", "%s | %s", estadoAtual, selectedHive);
+            telemetry.addData("Mira prevista (deg)", "%.1f | %s",
+                    Math.toDegrees(odometryAngle()),
+                    predictionAvailable ? "velocidade valida" : "pose atual");
+            telemetry.addData("Atraso previsto da torreta (s)", "%.3f", aimLeadTimeSeconds);
             telemetry.addData("CENTRO da lateral oposta / parede amarela (cm)", "%.1f / %.1f",
                     (BlueHiveField.RIGHT_WALL_X_IN - targetX) * 2.54,
                     (BlueHiveField.BACK_WALL_Y_IN - targetY) * 2.54);

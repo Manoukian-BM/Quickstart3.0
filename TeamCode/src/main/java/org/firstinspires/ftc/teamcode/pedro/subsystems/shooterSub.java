@@ -18,7 +18,7 @@ public class shooterSub {
     private static final double MIN_DIST = 45, MAX_DIST = 55;
     private static final double NEAR_RPM_BONUS = 120.0;
     private static final double BONUS_RPM_PER_5_INCHES = 10.0;
-    private static final double POLLEN_BASE_RPM = 1680.0;
+    private static final double POLLEN_BASE_RPM = 1700.0;
     private static final double POLLEN_RPM_PER_INCH = 8.0;
     private static final double POLLEN_FAR_RPM_BONUS = 10.0;
     // Extensao inicial alem de 55 in: calibrar no robo antes de ampliar este teto.
@@ -46,8 +46,8 @@ public class shooterSub {
         double max = nectar ? NECTAR_MAX_RPM
                 : POLLEN_BASE_RPM + POLLEN_RPM_PER_INCH * (MAX_DIST - MIN_DIST);
         double baseRPM = Math.min(min + fraction * (max - min), max + EXTRA_DISTANCE_RPM_LIMIT);
-        // Acrescimo sobre a curva base: +120 ate 45 in; mais +10 a cada 5 in adicionais.
-        // Variacao continua entre as distancias, sem somar novamente o ajuste anterior.
+        // Acrescimo sobre a curva base: +120 ate 45 in; mais +10 a cada 5 in.
+        // Variacao entre as distancias, sem somar o ajuste anterior.
         double bonusRPM = NEAR_RPM_BONUS
                 + ((d - MIN_DIST) / 5.0) * BONUS_RPM_PER_5_INCHES;
         if (!nectar) bonusRPM += POLLEN_FAR_RPM_BONUS * Math.min(fraction, 1.0);

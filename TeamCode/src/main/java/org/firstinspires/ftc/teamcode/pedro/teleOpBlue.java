@@ -79,10 +79,14 @@ public class teleOpBlue extends LinearOpMode {
 
                 // Atualizar a pose uma vez por ciclo, com conducao pelo Pedro.
                 // Segurar L1 do P1 reduz os tres comandos da base para 50%.
-                double driveScale = gamepad1.left_bumper ? 0.5 : 1.0;
-                follower.manual(-gamepad1.left_stick_y * driveScale,
-                        -gamepad1.left_stick_x * driveScale, -gamepad1.right_stick_x * driveScale);
-                follower.update();
+                if (gamepad2.right_trigger > 0.2 || gamepad2.left_trigger > 0.2) {
+                    follower.hold(follower.pose());
+                } else {
+                    double driveScale = gamepad1.left_bumper ? 0.5 : 1.0;
+                    follower.manual(-gamepad1.left_stick_y * driveScale,
+                            -gamepad1.left_stick_x * driveScale, -gamepad1.right_stick_x * driveScale);
+                    follower.update();
+                }
 
                 turret.update(gamepad1, gamepad2);
                 double distanciaHive = turretOdo.getDist();
